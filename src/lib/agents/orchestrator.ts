@@ -19,6 +19,7 @@ import {
 import { runStructured } from "@/lib/ai";
 import { CLASSIFY_PROMPT, ClassifySchema, untrusted } from "@/lib/ai/prompts";
 import { sha256 } from "@/lib/crypto";
+import { sendPush } from "@/lib/push";
 import { getConnector } from "@/lib/connectors";
 import { validateCandidate } from "@/lib/intel/qa";
 import { scoreOpportunity } from "@/lib/intel/score";
@@ -264,6 +265,7 @@ export async function analyseAndPersistThread(threadId: string, taskId: string |
           .insert(notifications)
           .values({ workspaceId: ws.id, opportunityId: oppId, type: event === "new" ? c.category : "reopened", title: event === "reopened" ? `Reopened: ${c.title}` : c.title, body: c.recommendedAction, dedupeKey: `${event}:${oppId}:${stateHash}` })
           .onConflictDoNothing();
+      void sendPush(ws.id, { title: c.title, body: c.recommendedAction ?? c.summary, url: `/app/opportunities/${oppId}` });
       }
     }
   }

@@ -26,15 +26,27 @@ export const POST = withAuth<Ctx>(
     const a = await ownedAccount(auth.workspace.id, id);
     if (a.status !== "active") throw new HttpError(409, "Account is not active; reconnect first");
     const { full } = await parseBody(req, z.object({ full: z.boolean().optional() }));
+    const [st] = await db.select().from(syncState).where(eq(syncState.connectedAccountId, a.id));
+    let mode = "incremental";
     if (full) {
+      mode = "full";
       await db.update(syncState).set({ phase: "idle", historyId: null, pageToken: null }).where(eq(syncState.connectedAccountId, a.id));
       await enqueue("initial_sync", { accountId: a.id }, { workspaceId: a.workspaceId, idempotencyKey: `manual-full:${a.id}:${Date.now()}` });
+    } else if (!st || !st.completedAt) {
+      mode = "initial";
+      await enqueue("initial_sync", { accountId: a.id }, { workspaceId: a.workspaceId, idempotencyKey: `manual-initial:${a.id}:${Math.floor(Date.now() / 60000)}` });
+    } else if (st.phase === "error" && /expired/i.test(st.lastError ?? "")) {
+      mode = "resync";
+      await db.update(syncState).set({ phase: "idle", historyId: null, pageToken: null }).where(eq(syncState.connectedAccountId, a.id));
+      await enqueue("initial_sync", { accountId: a.id }, { workspaceId: a.workspaceId, idempotencyKey: `manual-resync:${a.id}:${Date.now()}` });
     } else {
+      mode = "incremental";
       await enqueue("incremental_sync", { accountId: a.id }, { workspaceId: a.workspaceId, idempotencyKey: `manual:${a.id}:${Math.floor(Date.now() / 30000)}` });
     }
     await enqueue("reevaluate_workspace", { workspaceId: a.workspaceId }, { workspaceId: a.workspaceId, idempotencyKey: `manual-reeval:${a.workspaceId}:${Math.floor(Date.now() / 60000)}` });
     after(() => runWorker({ budgetMs: 8_000 }).catch(() => undefined));
-    return json({ ok: true });
+    const [st2] = await db.select().from(syncState).where(eq(syncState.connectedAccountId, a.id));
+    return json({ ok: true, mode, status: st2?.phase ?? "queued", messagesSynced: st2?.messagesSynced ?? 0, lastSyncAt: st2?.lastSyncAt ?? null, lastError: st2?.lastError ?? null });
   },
   { limit: 10 },
 );
