@@ -3,6 +3,8 @@ import { and, asc, eq, gte, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   agentExecutionLogs,
+  businessOfferings,
+  businessProfiles,
   connectedAccounts,
   contacts,
   emailIntelligence,
@@ -17,7 +19,7 @@ import {
   type WorkspaceSettings,
 } from "@/db/schema";
 import { runStructured } from "@/lib/ai";
-import { CLASSIFY_PROMPT, ClassifySchema, untrusted } from "@/lib/ai/prompts";
+import { CLASSIFY_PROMPT, ClassifySchema, EMAIL_INTEL_PROMPT, EmailIntelSchema, untrusted } from "@/lib/ai/prompts";
 import { enqueue } from "@/lib/jobs/queue";
 import { sha256 } from "@/lib/crypto";
 import { sendPush } from "@/lib/push";
@@ -62,6 +64,8 @@ export async function analyseAndPersistThread(threadId: string, taskId: string |
   const [ws] = await db.select().from(workspaces).where(eq(workspaces.id, thread.workspaceId));
   if (!account || !ws) return { skipped: "missing account/workspace" };
   const rows = await db.select().from(emailMessages).where(eq(emailMessages.threadId, threadId)).orderBy(asc(emailMessages.sentAt));
+  const [bp] = await db.select().from(businessProfiles).where(eq(businessProfiles.workspaceId, ws.id));
+  const offerings = bp ? await db.select().from(businessOfferings).where(eq(businessOfferings.profileId, bp.id)) : [];
   const suppressed = await db.select({ email: contacts.email }).from(contacts).where(and(eq(contacts.workspaceId, ws.id), eq(contacts.suppressed, true)));
 
   const msgs: NormalizedMessage[] = rows.map((r) => ({
@@ -182,7 +186,28 @@ export async function analyseAndPersistThread(threadId: string, taskId: string |
     else if (r.direction === "outbound") primaryCategory = "internal_business_communication";
     else if (analysis.classification === "commercial") primaryCategory = "existing_customer_communication";
     const importance = filter === "candidate" && r.direction === "inbound" ? (analysis.status === "awaiting_business" ? "high" : "medium") : "low";
-    const actionRequired = filter === "candidate" && r.direction === "inbound" && analysis.status === "awaiting_business";
+      const actionRequired = filter === "candidate" && r.direction === "inbound" && analysis.status === "awaiting_business";
+      // Genuine per-message AI analysis when consented and content available.
+      let aiIntel: { primaryCategory: string; summary: string; communicationIntent: string; importance: string; actionRequired: boolean; businessRelevance: string; recommendedAction: string; confidence: number } | null = null;
+      if (ws.settings.aiProcessingAllowed && (r.bodyText || r.snippet)) {
+        const profileText = bp ? `Business: ${bp.businessName ?? ""} (${bp.businessType ?? ""}, ${bp.industry ?? ""}). Offerings: ${offerings.map((o: any) => o.name).join(", ")}. Goals: ${(bp.businessGoals ?? []).join(", ")}.` : "No business profile.";
+        const res = await runStructured({
+          workspaceId: ws.id,
+          task: "email_intel",
+          agent: "email_intelligence_ai",
+          promptVersion: EMAIL_INTEL_PROMPT.version,
+          schema: EmailIntelSchema,
+          targetRef: `message:${r.id}`,
+          taskId,
+          request: {
+            system: EMAIL_INTEL_PROMPT.system,
+            user: `${profileText}\n\n${untrusted(r.providerMessageId, `From: ${r.fromEmail}\nSubject: ${r.subject}\nDate: ${r.sentAt.toISOString()}\n\n${r.bodyText ?? r.snippet ?? ""}`, 1200)}`,
+            maxTokens: 220,
+            temperature: 0,
+          },
+        });
+        if (res) aiIntel = { ...res.data, primaryCategory: res.data.primaryCategory };
+      }
     await db.insert(emailIntelligence).values({
       workspaceId: ws.id,
       messageId: r.id,
@@ -219,7 +244,24 @@ export async function analyseAndPersistThread(threadId: string, taskId: string |
       analysedAt: now,
       updatedAt: now,
     }});
-    if (importance === "high") {
+    if (aiIntel) {
+      await db.update(emailIntelligence).set({
+        primaryCategory: aiIntel.primaryCategory,
+        summary: aiIntel.summary,
+        communicationIntent: aiIntel.communicationIntent,
+        importance: aiIntel.importance as any,
+        actionRequired: aiIntel.actionRequired,
+        businessRelevance: aiIntel.businessRelevance as any,
+        recommendedAction: aiIntel.recommendedAction,
+        confidence: aiIntel.confidence,
+        relevanceExplanation: "AI analysis using business profile context.",
+        analysisVersion: "3",
+        analysedAt: now,
+        updatedAt: now,
+      }).where(eq(emailIntelligence.messageId, r.id));
+    }
+    const finalImportance = aiIntel ? aiIntel.importance : importance;
+    if (finalImportance === "high") {
       const [ei] = await db.select({ id: emailIntelligence.id }).from(emailIntelligence).where(eq(emailIntelligence.messageId, r.id));
       await db.insert(notifications).values({ workspaceId: ws.id, type: "important_email", title: `Important email: ${primaryCategory.replace(/_/g, " ")}`, body: ((r.bodyText ?? r.snippet ?? "").slice(0, 160)), dedupeKey: `email-intel:${r.id}` }).onConflictDoNothing();
       void enqueue("send_push", { workspaceId: ws.id, title: `Important email`, body: (r.subject ?? r.snippet ?? "").slice(0, 120), url: `/app/inbox${ei ? `?id=${ei.id}` : ""}` }, { workspaceId: ws.id, idempotencyKey: `push-email:${r.id}` });
@@ -348,4 +390,5 @@ export async function analyseAllPending(workspaceId: string) {
   for (const t of threads) await analyseAndPersistThread(t.id);
   return threads.length;
 }
+
 

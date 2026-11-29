@@ -57,3 +57,21 @@ You are the Revenue Recovery Assistant. Answer the user's question using ONLY th
 - You cannot send emails or change records. Never say you did.
 - Be concise: short paragraphs or bullet points.`,
 };
+
+export const EMAIL_INTEL_PROMPT = {
+  version: "email_intel.v1",
+  system: `${SAFETY_PREAMBLE}
+Task: analyze one email and return structured intelligence.
+Respond ONLY with JSON: {"primaryCategory": string, "summary": string, "communicationIntent": string, "importance": "critical"|"high"|"medium"|"low"|"informational", "actionRequired": boolean, "businessRelevance": "none"|"low"|"medium"|"high", "recommendedAction": string, "confidence": number between 0 and 1}`,
+};
+
+export const EmailIntelSchema = z.object({
+  primaryCategory: z.string().max(60),
+  summary: z.string().max(400),
+  communicationIntent: z.string().max(120),
+  importance: z.enum(["critical", "high", "medium", "low", "informational"]),
+  actionRequired: z.boolean(),
+  businessRelevance: z.enum(["none", "low", "medium", "high"]),
+  recommendedAction: z.string().max(300),
+  confidence: z.number().min(0).max(1),
+});

@@ -3,7 +3,7 @@
  * swapping Gemini ↔ Groq ↔ Mistral ↔ OpenAI requires no changes elsewhere.
  */
 export type ProviderId = "gemini" | "groq" | "mistral" | "openai";
-export type AiTask = "classify" | "draft" | "assistant";
+export type AiTask = "classify" | "draft" | "assistant" | "email_intel";
 
 export type ChatRequest = { system: string; user: string; json?: boolean; maxTokens?: number; temperature?: number };
 export type ChatResult = { text: string; provider: ProviderId; model: string; tokensIn: number; tokensOut: number };
@@ -19,10 +19,10 @@ export const PROVIDERS: ProviderId[] = ["gemini", "groq", "mistral", "openai"];
 
 /** Inexpensive defaults per task (override with AI_MODEL_<PROVIDER>_<TASK>, e.g. AI_MODEL_GROQ_DRAFT). */
 export const DEFAULT_MODELS: Record<ProviderId, Record<AiTask, string>> = {
-  gemini: { classify: "gemini-2.5-flash-lite", draft: "gemini-2.5-flash", assistant: "gemini-2.5-flash" },
-  groq: { classify: "llama-3.1-8b-instant", draft: "llama-3.3-70b-versatile", assistant: "llama-3.3-70b-versatile" },
-  mistral: { classify: "mistral-small-latest", draft: "mistral-small-latest", assistant: "mistral-small-latest" },
-  openai: { classify: "gpt-4o-mini", draft: "gpt-4o-mini", assistant: "gpt-4o-mini" },
+  gemini: { classify: "gemini-2.5-flash-lite", draft: "gemini-2.5-flash", assistant: "gemini-2.5-flash", email_intel: "gemini-2.5-flash-lite" },
+  groq: { classify: "llama-3.1-8b-instant", draft: "llama-3.3-70b-versatile", assistant: "llama-3.3-70b-versatile", email_intel: "llama-3.1-8b-instant" },
+  mistral: { classify: "mistral-small-latest", draft: "mistral-small-latest", assistant: "mistral-small-latest", email_intel: "mistral-small-latest" },
+  openai: { classify: "gpt-4o-mini", draft: "gpt-4o-mini", assistant: "gpt-4o-mini", email_intel: "gpt-4o-mini" },
 };
 
 const OPENAI_COMPAT_URL: Record<Exclude<ProviderId, "gemini">, string> = {
@@ -131,3 +131,4 @@ export function extractJson(text: string): unknown {
     }
   }
 }
+

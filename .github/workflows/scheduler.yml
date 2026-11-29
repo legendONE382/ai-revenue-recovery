@@ -22,4 +22,3 @@ jobs:
           curl -fsS --max-time 15 -X POST "${APP_URL%/}/api/cron/tick" -H "Authorization: Bearer $CRON_SECRET"
           echo ""
           echo "Tick completed successfully."
-'
