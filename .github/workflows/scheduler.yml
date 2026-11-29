@@ -1,6 +1,3 @@
-# Free background scheduler for hosts without frequent cron (e.g. Vercel Hobby).
-# Repo -> Settings -> Secrets and variables -> Actions -> add APP_URL and CRON_SECRET.
-# GitHub runs schedules on a best-effort basis (typically every 5-15 min).
 name: Scheduler tick
 
 on:
@@ -19,9 +16,10 @@ jobs:
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
           if [ -z "$APP_URL" ] || [ -z "$CRON_SECRET" ]; then
-            echo "APP_URL / CRON_SECRET secrets not set - skipping."
-            exit 0
+            echo "APP_URL / CRON_SECRET secrets not set."
+            exit 1
           fi
           curl -fsS --max-time 15 -X POST "${APP_URL%/}/api/cron/tick" -H "Authorization: Bearer $CRON_SECRET"
           echo ""
           echo "Tick completed successfully."
+'

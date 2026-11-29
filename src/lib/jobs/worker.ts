@@ -6,6 +6,7 @@ import { agentExecutionLogs, connectedAccounts, emailMessages, workspaces } from
 import { analyseAndPersistThread, reevaluateWorkspace } from "@/lib/agents/orchestrator";
 import { dailySummary, emailNotifications, fireReminders } from "@/lib/notifications";
 import { emailConfigured } from "@/lib/env";
+import { sendPush } from "@/lib/push";
 import { renewWatches, runIncrementalSync, runInitialSyncPage } from "@/lib/sync";
 import { claimJobs, completeJob, enqueue, failJob, withTimeout, type Job, type JobType } from "./queue";
 
@@ -19,6 +20,7 @@ const TIMEOUTS: Record<JobType, number> = {
   daily_summary: 30_000,
   purge_retention: 60_000,
   email_notifications: 30_000,
+  send_push: 30_000,
 };
 
 async function handle(job: Job): Promise<unknown> {
@@ -42,6 +44,8 @@ async function handle(job: Job): Promise<unknown> {
       return purgeRetention();
     case "email_notifications":
       return emailNotifications(p.workspaceId);
+    case "send_push":
+      return sendPush(p.workspaceId, { title: p.title as string, body: p.body as string, url: p.url as string });
     default:
       throw new Error(`Unknown job type ${job.type}`);
   }
@@ -76,7 +80,7 @@ export async function runWorker({ budgetMs = 50_000, workerId = `w-${crypto.rand
   let processed = 0;
   let failed = 0;
   while (Date.now() < deadline - 5_000) {
-    const jobs = await claimJobs(workerId, 5);
+    const jobs = await claimJobs(workerId, 1);
     if (jobs.length === 0) break;
     for (const job of jobs) {
       const started = Date.now();

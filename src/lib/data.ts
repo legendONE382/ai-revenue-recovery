@@ -253,9 +253,10 @@ export async function communicationBreakdown(workspaceId: string) {
   return rows;
 }
 
-export async function listEmailIntelligence(workspaceId: string, opts: { category?: string; q?: string; limit?: number } = {}) {
+export async function listEmailIntelligence(workspaceId: string, opts: { category?: string; q?: string; limit?: number; importance?: string } = {}) {
   const conds = [eq(emailIntelligence.workspaceId, workspaceId)];
   if (opts.category && opts.category !== "all") conds.push(eq(emailIntelligence.primaryCategory, opts.category));
+  if (opts.importance) conds.push(eq(emailIntelligence.importance, opts.importance));
   if (opts.q) conds.push(ilike(emailIntelligence.summary, `%${opts.q.replace(/[%_]/g, "")}%`));
   return db.select().from(emailIntelligence).where(and(...conds)).orderBy(desc(emailIntelligence.analysedAt)).limit(opts.limit ?? 100);
 }

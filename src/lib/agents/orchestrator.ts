@@ -18,6 +18,7 @@ import {
 } from "@/db/schema";
 import { runStructured } from "@/lib/ai";
 import { CLASSIFY_PROMPT, ClassifySchema, untrusted } from "@/lib/ai/prompts";
+import { enqueue } from "@/lib/jobs/queue";
 import { sha256 } from "@/lib/crypto";
 import { sendPush } from "@/lib/push";
 import { getConnector } from "@/lib/connectors";
@@ -170,28 +171,59 @@ export async function analyseAndPersistThread(threadId: string, taskId: string |
   for (const m of analysis.messages) {
     await db.update(emailMessages).set({ signals: { signals: m.signals.map((s) => ({ type: s.type, match: s.match })), amounts: m.amounts.map((a) => a.raw), dates: m.dates.map((d) => ({ raw: d.raw, date: d.date.toISOString() })), invoiceRef: m.invoiceRef } }).where(eq(emailMessages.id, msgIdMap.get(m.providerMessageId)!));
   }
-  // Persist individual email intelligence records (idempotent per message).
+  // Persist individual email intelligence records (idempotent per message, updated on re-analysis).
   for (const r of rows) {
+    const filter = (r.filterCategory ?? "candidate") as string;
+    let primaryCategory = "informational_communication";
+    if (filter === "spam") primaryCategory = "spam_irrelevant";
+    else if (filter === "newsletter") primaryCategory = "newsletter";
+    else if (filter === "notification") primaryCategory = "automated_notification";
+    else if (filter === "auto_reply") primaryCategory = "auto_reply";
+    else if (r.direction === "outbound") primaryCategory = "internal_business_communication";
+    else if (analysis.classification === "commercial") primaryCategory = "existing_customer_communication";
+    const importance = filter === "candidate" && r.direction === "inbound" ? (analysis.status === "awaiting_business" ? "high" : "medium") : "low";
+    const actionRequired = filter === "candidate" && r.direction === "inbound" && analysis.status === "awaiting_business";
     await db.insert(emailIntelligence).values({
       workspaceId: ws.id,
       messageId: r.id,
       threadId,
-      primaryCategory: analysis.classification === "commercial" ? "existing_customer_communication" : (analysis.classification ?? "informational_communication"),
+      primaryCategory,
       tags: [],
-      summary: r.snippet ?? null,
-      senderClassification: r.direction === "outbound" ? "business_owner" : "external",
-      communicationIntent: analysis.ambiguous ? "unknown" : "informational",
-      importance: analysis.classification === "commercial" ? "medium" : "low",
-      actionRequired: analysis.status === "awaiting_business",
-      recommendedAction: analysis.status === "awaiting_business" ? "Review conversation" : null,
-      businessRelevance: analysis.classification === "commercial" ? "medium" : "low",
-      relevanceExplanation: "Derived from thread analysis.",
-      confidence: 0.5,
-      evidence: {},
+      summary: (r.bodyText ?? r.snippet ?? "").slice(0, 280) || null,
+      senderClassification: r.direction === "outbound" ? "business_owner" : filter === "notification" ? "automated_system" : "external_contact",
+      communicationIntent: filter === "candidate" ? (analysis.ambiguous ? "unknown" : "business_communication") : "automated",
+      importance,
+      actionRequired,
+      recommendedAction: actionRequired ? "Review and respond to this conversation" : null,
+      businessRelevance: filter === "candidate" ? (analysis.classification === "commercial" ? "high" : "medium") : "low",
+      relevanceExplanation: `Derived from message filter '${filter}' and thread classification '${analysis.classification}'.`,
+      confidence: filter === "candidate" ? 0.6 : 0.8,
+      evidence: { filterCategory: filter, threadClassification: analysis.classification },
       analysisStatus: "done",
-      analysisVersion: "1",
+      analysisVersion: "2",
       analysedAt: now,
-    }).onConflictDoNothing();
+    }).onConflictDoUpdate({ target: emailIntelligence.messageId, set: {
+      primaryCategory,
+      summary: (r.bodyText ?? r.snippet ?? "").slice(0, 280) || null,
+      senderClassification: r.direction === "outbound" ? "business_owner" : filter === "notification" ? "automated_system" : "external_contact",
+      communicationIntent: filter === "candidate" ? (analysis.ambiguous ? "unknown" : "business_communication") : "automated",
+      importance,
+      actionRequired,
+      recommendedAction: actionRequired ? "Review and respond to this conversation" : null,
+      businessRelevance: filter === "candidate" ? (analysis.classification === "commercial" ? "high" : "medium") : "low",
+      relevanceExplanation: `Derived from message filter '${filter}' and thread classification '${analysis.classification}'.`,
+      confidence: filter === "candidate" ? 0.6 : 0.8,
+      evidence: { filterCategory: filter, threadClassification: analysis.classification },
+      analysisStatus: "done",
+      analysisVersion: "2",
+      analysedAt: now,
+      updatedAt: now,
+    }});
+    if (importance === "high") {
+      const [ei] = await db.select({ id: emailIntelligence.id }).from(emailIntelligence).where(eq(emailIntelligence.messageId, r.id));
+      await db.insert(notifications).values({ workspaceId: ws.id, type: "important_email", title: `Important email: ${primaryCategory.replace(/_/g, " ")}`, body: ((r.bodyText ?? r.snippet ?? "").slice(0, 160)), dedupeKey: `email-intel:${r.id}` }).onConflictDoNothing();
+      void enqueue("send_push", { workspaceId: ws.id, title: `Important email`, body: (r.subject ?? r.snippet ?? "").slice(0, 120), url: `/app/inbox${ei ? `?id=${ei.id}` : ""}` }, { workspaceId: ws.id, idempotencyKey: `push-email:${r.id}` });
+    }
   }
   await db.delete(extractedFinancialRecords).where(and(eq(extractedFinancialRecords.threadId, threadId), eq(extractedFinancialRecords.status, "extracted")));
   if (analysis.financials.length) {
@@ -265,7 +297,7 @@ export async function analyseAndPersistThread(threadId: string, taskId: string |
           .insert(notifications)
           .values({ workspaceId: ws.id, opportunityId: oppId, type: event === "new" ? c.category : "reopened", title: event === "reopened" ? `Reopened: ${c.title}` : c.title, body: c.recommendedAction, dedupeKey: `${event}:${oppId}:${stateHash}` })
           .onConflictDoNothing();
-      void sendPush(ws.id, { title: c.title, body: c.recommendedAction ?? c.summary, url: `/app/opportunities/${oppId}` });
+      void enqueue("send_push", { workspaceId: ws.id, title: c.title, body: c.recommendedAction ?? c.summary, url: `/app/opportunities/${oppId}` }, { workspaceId: ws.id, idempotencyKey: `push:${oppId}:${stateHash}` });
       }
     }
   }

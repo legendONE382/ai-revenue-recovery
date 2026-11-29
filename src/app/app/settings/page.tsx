@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { aiProviderKeys, notificationPreferences } from "@/db/schema";
 import { AccountForm } from "@/components/account-form";
+import { PushSettings } from "@/components/push-settings";
 import { SettingsForms } from "@/components/settings-forms";
 import { Card, CardHeader, PageHeader } from "@/components/ui";
 import { requireAuth } from "@/lib/auth";
@@ -32,13 +33,17 @@ export default async function SettingsPage() {
           encryptionReady={isEncryptionConfigured()}
           emailReady={emailConfigured()}
         />
-      <Card>
-        <CardHeader title="About & support" hint="Information about your account and data" />
-        <div className="space-y-3 p-5 text-sm text-stone-600">
-          <p>Your data is encrypted and stored securely. You can export or delete your data at any time from the &ldquo;Your data&rdquo; section above.</p>
-          <p>For questions or support, contact us through the app. Read our <Link href="/privacy" className="underline">privacy policy</Link> and <Link href="/terms" className="underline">terms of service</Link> for more details.</p>
-        </div>
-      </Card>
+        <Card>
+          <CardHeader title="Browser push notifications" />
+          <div className="p-5"><PushSettings /></div>
+        </Card>
+        <Card>
+          <CardHeader title="About & support" hint="Information about your account and data" />
+          <div className="space-y-3 p-5 text-sm text-stone-600">
+            <p>Your data is encrypted and stored securely. You can export or delete your data at any time from the &ldquo;Your data&rdquo; section above.</p>
+            <p>For questions or support, contact us through the app. Read our <Link href="/privacy" className="underline">privacy policy</Link> and <Link href="/terms" className="underline">terms of service</Link> for more details.</p>
+          </div>
+        </Card>
       </div>
     </>
   );

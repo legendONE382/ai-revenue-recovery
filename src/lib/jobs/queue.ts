@@ -21,7 +21,8 @@ export type JobType =
   | "fire_reminders"
   | "daily_summary"
   | "purge_retention"
-  | "email_notifications";
+  | "email_notifications"
+  | "send_push";
 
 export type Job = typeof agentTasks.$inferSelect;
 

@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 export default async function OverviewPage() {
   const auth = await requireAuth();
   const ws = auth.workspace.id;
-  const [stats, top, recovered, accounts, notes, a, bp, mi, cb, important] = await Promise.all([
+  const [stats, top, recovered, accounts, notes, a, bp, mi, cb, allEmails] = await Promise.all([
     overview(ws),
     listOpportunities(ws, { status: "open", limit: 6 }),
     listOpportunities(ws, { status: "resolved", sort: "recent", limit: 5 }),
@@ -21,8 +21,10 @@ export default async function OverviewPage() {
     getBusinessProfile(ws),
     mailboxIntelligence(ws),
     communicationBreakdown(ws),
-    listEmailIntelligence(ws, { limit: 5 }),
+    listEmailIntelligence(ws, { limit: 20 }),
   ]);
+  const important = (allEmails as any[]).filter((e: any) => e.importance === "high" || e.importance === "critical").slice(0, 5);
+  const recentEmails = (allEmails as any[]).filter((e: any) => e.importance !== "high" && e.importance !== "critical").slice(0, 5);
   const problem = accounts.find((x: any) => x.account.status === "revoked" || x.account.status === "error");
   const hour = new Date().getHours();
 
@@ -111,6 +113,21 @@ export default async function OverviewPage() {
                 <div className="flex justify-between"><span className="font-medium">{e.primaryCategory}</span><span className="text-xs text-stone-500">{e.importance}</span></div>
                 {e.summary && <p className="mt-1 text-stone-600">{e.summary}</p>}
                 {e.recommendedAction && <p className="mt-1 text-xs text-stone-500">{e.recommendedAction}</p>}
+              </li>
+            ))}
+          </ul>
+          <Link href="/app/inbox" className="mt-2 inline-block text-xs text-emerald-700 underline">View all inbox intelligence</Link>
+        </Card>
+      )}
+
+      {recentEmails.length > 0 && (
+        <Card className="mb-6 p-5">
+          <h2 className="text-sm font-semibold">Recent inbox activity</h2>
+          <ul className="mt-3 space-y-2 text-sm">
+            {recentEmails.map((e: any) => (
+              <li key={e.id} className="rounded-lg border border-[var(--color-line)] p-3">
+                <div className="flex justify-between"><span className="font-medium">{e.primaryCategory}</span><span className="text-xs text-stone-500">{e.senderClassification}</span></div>
+                {e.summary && <p className="mt-1 text-stone-600">{e.summary}</p>}
               </li>
             ))}
           </ul>
