@@ -5,6 +5,7 @@ import {
   agentExecutionLogs,
   connectedAccounts,
   contacts,
+  emailIntelligence,
   emailMessages,
   emailThreads,
   extractedFinancialRecords,
@@ -167,6 +168,29 @@ export async function analyseAndPersistThread(threadId: string, taskId: string |
     .where(eq(emailThreads.id, threadId));
   for (const m of analysis.messages) {
     await db.update(emailMessages).set({ signals: { signals: m.signals.map((s) => ({ type: s.type, match: s.match })), amounts: m.amounts.map((a) => a.raw), dates: m.dates.map((d) => ({ raw: d.raw, date: d.date.toISOString() })), invoiceRef: m.invoiceRef } }).where(eq(emailMessages.id, msgIdMap.get(m.providerMessageId)!));
+  }
+  // Persist individual email intelligence records (idempotent per message).
+  for (const r of rows) {
+    await db.insert(emailIntelligence).values({
+      workspaceId: ws.id,
+      messageId: r.id,
+      threadId,
+      primaryCategory: analysis.classification === "commercial" ? "existing_customer_communication" : (analysis.classification ?? "informational_communication"),
+      tags: [],
+      summary: r.snippet ?? null,
+      senderClassification: r.direction === "outbound" ? "business_owner" : "external",
+      communicationIntent: analysis.ambiguous ? "unknown" : "informational",
+      importance: analysis.classification === "commercial" ? "medium" : "low",
+      actionRequired: analysis.status === "awaiting_business",
+      recommendedAction: analysis.status === "awaiting_business" ? "Review conversation" : null,
+      businessRelevance: analysis.classification === "commercial" ? "medium" : "low",
+      relevanceExplanation: "Derived from thread analysis.",
+      confidence: 0.5,
+      evidence: {},
+      analysisStatus: "done",
+      analysisVersion: "1",
+      analysedAt: now,
+    }).onConflictDoNothing();
   }
   await db.delete(extractedFinancialRecords).where(and(eq(extractedFinancialRecords.threadId, threadId), eq(extractedFinancialRecords.status, "extracted")));
   if (analysis.financials.length) {
