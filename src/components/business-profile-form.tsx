@@ -25,10 +25,12 @@ export function BusinessProfileManager() {
   }
   useEffect(() => {
     let active = true;
-    load()
-      .then(() => { if (!active) return; })
-      .catch((e) => { if (active) setMsg(e.message); });
-    return () => { active = false; };
+    const timer = setTimeout(() => {
+      load()
+        .then(() => { if (!active) return; })
+        .catch((e) => { if (active) setMsg(e.message); });
+    }, 0);
+    return () => { clearTimeout(timer); active = false; };
   }, []);
 
   async function save() {

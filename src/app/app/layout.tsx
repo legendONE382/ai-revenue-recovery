@@ -22,9 +22,9 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   for (const a of accounts) {
     // Check if last sync was more than 5 minutes ago
     const [state] = await db.select({ lastSyncAt: syncState.lastSyncAt }).from(syncState).where(eq(syncState.connectedAccountId, a.id));
-    const stale = !state?.lastSyncAt || (Date.now() - state.lastSyncAt.getTime()) > 5 * 60 * 1000;
+    const stale = !state?.lastSyncAt;
     if (stale) {
-      await enqueue("incremental_sync", { accountId: a.id }, { workspaceId: a.ws, idempotencyKey: `visit:${a.id}:${Math.floor(Date.now() / 300000)}` });
+      await enqueue("incremental_sync", { accountId: a.id }, { workspaceId: a.ws, idempotencyKey: `visit:${a.id}:${state?.lastSyncAt?.getTime() ?? 0}` });
     }
   }
   if (accounts.length > 0) {

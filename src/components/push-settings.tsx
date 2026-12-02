@@ -5,14 +5,13 @@ import { api } from "@/lib/client";
 import { buttonClass } from "./ui";
 
 export function PushSettings() {
-  const [supported, setSupported] = useState(false);
-  const [permission, setPermission] = useState<string>("default");
+  const [supported, setSupported] = useState(() =>
+    typeof navigator !== "undefined" && "serviceWorker" in navigator && "PushManager" in window,
+  );
+  const [permission, setPermission] = useState(() =>
+    typeof Notification !== "undefined" ? Notification.permission : "default",
+  );
   const [msg, setMsg] = useState<string | null>(null);
-
-  useEffect(() => {
-    setSupported("serviceWorker" in navigator && "PushManager" in window);
-    if ("Notification" in window) setPermission(Notification.permission);
-  }, []);
 
   async function enable() {
     try {
