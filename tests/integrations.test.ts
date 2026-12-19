@@ -47,8 +47,17 @@ describe("AI provider adapters", () => {
 
   it("does not retry non-retryable errors and reports failure", async () => {
     const f = vi.fn(async () => res(401, "bad key"));
-    await expect(chat([groq], { system: "s", user: "u" }, { fetchFn: f as unknown as typeof fetch, sleep: noSleep })).rejects.toThrow(/All AI providers failed/);
+    const err = (await chat([groq], { system: "s", user: "u" }, { fetchFn: f as unknown as typeof fetch, sleep: noSleep }).catch((e: unknown) => e)) as Error;
+    expect(err.message).toMatch(/All AI providers failed/);
     expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it("includes the provider error body and redacts the API key", async () => {
+    const f = vi.fn(async () => res(401, "invalid key k2"));
+    const err = (await chat([groq], { system: "s", user: "u" }, { fetchFn: f as unknown as typeof fetch, retries: 0, sleep: noSleep }).catch((e: unknown) => e)) as Error;
+    expect(err.message).toContain("groq HTTP 401");
+    expect(err.message).toContain("invalid key [redacted]");
+    expect(err.message).not.toContain("k2");
   });
 
   it("neutralises delimiter spoofing in untrusted content", () => {

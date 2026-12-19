@@ -71,7 +71,9 @@ Push notifications are optional. Without Pub/Sub, the scheduler polls Gmail peri
 
 See **[DEPLOY.md](DEPLOY.md)** for deployment options, including Vercel with Postgres, Docker Compose, and background workers on Render, Railway, Fly.io, or a VPS.
 
-Background work is driven by `/api/cron/tick` or the long-running worker (`node scripts/worker.mjs`). Configure `CRON_SECRET` and a scheduler for recurring jobs. Pub/Sub can enqueue incremental sync jobs when configured; polling remains the fallback.
+Background work can be driven by `/api/cron/tick`, the long-running worker (`node scripts/worker.mjs`), or `POST /api/jobs/run`. In addition, every open page polls `/api/status`, which runs a small, lease-guarded worker slice; sync and analysis therefore progress without a scheduler while someone is using the app. Work that must happen unattended (reminders, daily summaries, Gmail polling) still needs a scheduler — see DEPLOY.md.
+
+`Settings › Deployment status` shows required/optional configuration, the last background run, queue depth, the last background error and AI provider health, with a **Run now** button. `Settings › AI providers › Test AI connection` sends a tiny prompt to each configured provider and displays the provider's own error, so a bad key or exhausted quota is never silent.
 
 Before production, configure HTTPS, secrets, database migrations, a scheduler or worker, privacy policy and terms, and complete the applicable Google verification steps.
 

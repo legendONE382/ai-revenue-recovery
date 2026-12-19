@@ -1,7 +1,7 @@
 import Link from "next/link";
-import { Search } from "lucide-react";
+import { Download, Search } from "lucide-react";
 import { OpportunityCard } from "@/components/opportunity-card";
-import { CATEGORY_META, Card, EmptyState, PageHeader, cx } from "@/components/ui";
+import { CATEGORY_META, Card, EmptyState, PageHeader, buttonClass, cx } from "@/components/ui";
 import { requireAuth } from "@/lib/auth";
 import { listOpportunities } from "@/lib/data";
 
@@ -23,7 +23,15 @@ export default async function OpportunitiesPage({ searchParams }: { searchParams
 
   return (
     <>
-      <PageHeader title="Opportunities" subtitle="Every finding is backed by evidence from your conversations. Dismiss false positives to teach the system." />
+      <PageHeader
+        title="Opportunities"
+        subtitle="Every finding is backed by evidence from your conversations. Dismiss false positives to teach the system."
+        actions={
+          <a href={`/api/opportunities/export?${new URLSearchParams({ status, category, sort, ...(sp.q ? { q: sp.q } : {}) })}`} className={buttonClass("secondary", "sm")}>
+            <Download size={13} /> Export CSV
+          </a>
+        }
+      />
       <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex flex-wrap gap-1.5">
           {[["all", "All categories"], ...Object.entries(CATEGORY_META).map(([k, v]) => [k, v.short])].map(([k, label]) => (

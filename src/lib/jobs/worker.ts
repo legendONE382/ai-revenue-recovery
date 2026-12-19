@@ -77,9 +77,11 @@ async function purgeRetention() {
  */
 export async function runWorker({ budgetMs = 50_000, workerId = `w-${crypto.randomUUID().slice(0, 8)}` } = {}) {
   const deadline = Date.now() + budgetMs;
+  // Keep a slice of the budget for the response; never reserve more than the budget itself.
+  const guardMs = Math.min(5_000, Math.max(500, Math.floor(budgetMs * 0.2)));
   let processed = 0;
   let failed = 0;
-  while (Date.now() < deadline - 5_000) {
+  while (Date.now() < deadline - guardMs) {
     const jobs = await claimJobs(workerId, 1);
     if (jobs.length === 0) break;
     for (const job of jobs) {

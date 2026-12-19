@@ -5,9 +5,10 @@ import type { ReactNode } from "react";
 import { db } from "@/db";
 import { connectedAccounts, notifications, opportunities, syncState } from "@/db/schema";
 import { AppNav } from "@/components/app-nav";
+import { BackgroundSync } from "@/components/background-sync";
 import { requireAuth } from "@/lib/auth";
 import { enqueue } from "@/lib/jobs/queue";
-import { runWorker } from "@/lib/jobs/worker";
+import { kickWorker } from "@/lib/jobs/scheduler";
 
 export const dynamic = "force-dynamic";
 
@@ -17,18 +18,20 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   const [o] = await db.select({ n: sql<number>`count(*)::int` }).from(opportunities).where(and(eq(opportunities.workspaceId, auth.workspace.id), eq(opportunities.status, "open")));
   const [n] = await db.select({ n: sql<number>`count(*)::int` }).from(notifications).where(and(eq(notifications.workspaceId, auth.workspace.id), isNull(notifications.readAt)));
 
-  // Trigger a background sync when the user visits the app (fire-and-forget)
-  const accounts = await db.select({ id: connectedAccounts.id, ws: connectedAccounts.workspaceId }).from(connectedAccounts).where(and(eq(connectedAccounts.workspaceId, auth.workspace.id), eq(connectedAccounts.status, "active")));
+  // Best-effort background sync on navigation; the client poller below is the reliable path.
+  const accounts = await db.select({ id: connectedAccounts.id, ws: connectedAccounts.workspaceId, provider: connectedAccounts.provider }).from(connectedAccounts).where(and(eq(connectedAccounts.workspaceId, auth.workspace.id), eq(connectedAccounts.status, "active")));
   for (const a of accounts) {
-    // Check if last sync was more than 5 minutes ago
-    const [state] = await db.select({ lastSyncAt: syncState.lastSyncAt }).from(syncState).where(eq(syncState.connectedAccountId, a.id));
-    const stale = !state?.lastSyncAt;
-    if (stale) {
+    if (a.provider !== "gmail") continue;
+    const [state] = await db
+      .select({ lastSyncAt: syncState.lastSyncAt, stale: sql<boolean>`${syncState.lastSyncAt} is null or ${syncState.lastSyncAt} < now() - interval '5 minutes'` })
+      .from(syncState)
+      .where(eq(syncState.connectedAccountId, a.id));
+    if (!state || state.stale) {
       await enqueue("incremental_sync", { accountId: a.id }, { workspaceId: a.ws, idempotencyKey: `visit:${a.id}:${state?.lastSyncAt?.getTime() ?? 0}` });
     }
   }
   if (accounts.length > 0) {
-    after(() => runWorker({ budgetMs: 8_000 }).catch(() => undefined));
+    after(() => kickWorker({ budgetMs: 5_000 }).catch(() => undefined));
   }
 
   return (
@@ -37,6 +40,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       <main className="lg:pl-60">
         <div className="mx-auto max-w-6xl px-5 py-8 sm:px-8 lg:py-10">{children}</div>
       </main>
+      <BackgroundSync />
     </div>
   );
 }

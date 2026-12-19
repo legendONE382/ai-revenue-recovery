@@ -69,7 +69,10 @@ async function callOnce(cfg: ProviderConfig, req: ChatRequest, fetchFn: FetchFn,
   }
   if (!res.ok) {
     const retryable = res.status === 429 || res.status >= 500;
-    throw new ProviderError(`${cfg.id} HTTP ${res.status}`, res.status, retryable);
+    // Surface the provider's own message so misconfiguration is diagnosable in Settings.
+    const raw = await res.text().catch(() => "");
+    const detail = raw.replaceAll(cfg.apiKey, "[redacted]").replace(/\s+/g, " ").trim().slice(0, 300);
+    throw new ProviderError(`${cfg.id} HTTP ${res.status}${detail ? `: ${detail}` : ""}`, res.status, retryable);
   }
   const data = (await res.json()) as Record<string, unknown>;
   if (cfg.id === "gemini") {
@@ -96,6 +99,7 @@ export async function chat(
   const fetchFn = opts.fetchFn ?? fetch;
   const sleep = opts.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
   const attempts: string[] = [];
+  let lastDetail = "";
   for (const cfg of configs) {
     for (let attempt = 0; attempt <= (opts.retries ?? 2); attempt++) {
       try {
@@ -108,13 +112,14 @@ export async function chat(
         return { ...r, attempts };
       } catch (e) {
         const pe = e instanceof ProviderError ? e : new ProviderError(e instanceof Error ? e.message : "error", null, true);
+        if (pe.message) lastDetail = pe.message.slice(0, 300);
         attempts.push(`${cfg.id}:${cfg.model}:${pe.status ?? "network"}`);
         if (!pe.retryable) break;
         await sleep(Math.min(8000, 500 * 2 ** attempt));
       }
     }
   }
-  throw new ProviderError(`All AI providers failed (${attempts.join(", ")})`, null, false);
+  throw new ProviderError(`All AI providers failed (${attempts.join(", ")})${lastDetail ? `: ${lastDetail}` : ""}`, null, false);
 }
 
 export function extractJson(text: string): unknown {

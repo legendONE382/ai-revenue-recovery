@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Download, Loader2 } from "lucide-react";
 import type { WorkspaceSettings } from "@/db/schema";
 import { api } from "@/lib/client";
+import { AiTestButton } from "./ai-test-button";
 import { Card, CardHeader, buttonClass } from "./ui";
 
 type Prefs = { newOpportunity: boolean; overdueFollowUp: boolean; proposalInactivity: boolean; paymentReminder: boolean; dailySummary: boolean; emailNotifications: boolean; minPriority: number };
@@ -134,6 +135,7 @@ export function SettingsForms({ name, settings, prefs, keys, managedProviders, e
             <button disabled={ai.busy || !encryptionReady} className={buttonClass("primary", "sm")}>Save key</button>
           </form>
           {ai.msg && <p className="text-xs text-stone-600">{ai.msg}</p>}
+          <AiTestButton />
           <p className="text-xs text-stone-500">Usage is not unlimited: provider rate limits and quotas apply. Calls retry with backoff and fall back to the next provider; if all fail, deterministic results are used.</p>
         </div>
       </Card>
