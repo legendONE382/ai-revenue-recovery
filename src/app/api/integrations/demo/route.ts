@@ -18,7 +18,8 @@ export const POST = withAuth(
       .onConflictDoUpdate({ target: [connectedAccounts.workspaceId, connectedAccounts.provider, connectedAccounts.email], set: { status: "active" } })
       .returning();
     await db.insert(syncState).values({ connectedAccountId: account.id }).onConflictDoNothing();
-    const r = await runInitialSyncPage(account.id);
+    // Analyses run inline below, so don't enqueue the same threads as jobs.
+    const r = await runInitialSyncPage(account.id, { enqueueAnalyses: false });
     const analysed = await analyseAllPending(auth.workspace.id);
     await audit({ workspaceId: auth.workspace.id, userId: auth.user.id, action: "demo.connected", targetId: account.id });
     return json({ ok: true, synced: r.synced, analysed });

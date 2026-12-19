@@ -21,7 +21,9 @@ Back up `TOKEN_ENCRYPTION_KEY` in a password manager. If you lose it, every user
 3. **Environment variables** (Vercel › Project › Settings › Environment Variables): everything from your `.env`. Set `APP_URL` to your Vercel URL or custom domain, for example `https://revenue.example.com`.
 
 4. **Deploy.**
-5. **Scheduler.** On the Hobby plan, Vercel Cron runs at most once a day; `vercel.json` registers a daily run as a backup. For the real schedule, add the repo secrets `APP_URL` and `CRON_SECRET` (GitHub › Settings › Secrets and variables › Actions). The included workflow `.github/workflows/scheduler.yml` then calls the tick every 5 minutes. GitHub may delay scheduled runs; jobs are idempotent, so that's fine.
+5. **Scheduler.** On the Hobby plan, Vercel Cron runs at most once a day; `vercel.json` registers a daily run as a backup. For the real schedule, add the repo secrets `APP_URL` and `CRON_SECRET` (GitHub › Settings › Secrets and variables › Actions). `CRON_SECRET` must be **the same value** as the Vercel environment variable, otherwise the tick returns 401. The included workflow `.github/workflows/scheduler.yml` falls back to `https://ai-revenue-recovery-weld-one.vercel.app` when `APP_URL` is unset, so it keeps working for this deployment. GitHub may delay scheduled runs (often to every few hours); jobs are idempotent, so that's safe, but for a true 1–5 minute cadence use an external cron (cron-job.org, Upstash QStash) or Option B.
+
+   **Without a scheduler** the app still makes progress while someone has it open: every page polls `/api/status`, which runs a small, lease-guarded worker slice (sync, analysis, push, reminders). Only work that must happen while nobody is using the app (scheduled reminders, daily summaries, Gmail polling) needs an external scheduler.
 
 ## Option B: your own server with Docker (VPS, home server)
 
@@ -59,12 +61,13 @@ Create a [Resend](https://resend.com) account, verify your domain, and set `RESE
 
 ## Post-deploy checklist
 
-1. Open `https://YOUR_DOMAIN/api/health` and check it returns `{"ok":true,…}`.
+1. Open `https://YOUR_DOMAIN/api/health` and check it returns `{"ok":true,"db":true,"config":{"ok":true,"missingRequired":[],…}}`. `config.missingOptional` lists features that are simply not enabled yet (Google OAuth, Pub/Sub, email, AI).
 2. Register an account, finish onboarding, and connect the **sample inbox** to confirm the full pipeline works.
-3. **Settings › Deployment status:** every required item should be green, and *Background scheduler* should show a recent run within a few minutes.
-4. Connect your Gmail (as a test user). **Integrations** should show the initial sync progressing.
-5. Fill in `OPERATOR_NAME` and `CONTACT_EMAIL` so the Terms and Privacy pages name you, and have both reviewed before public launch.
-6. Optional: apply row-level security as defence in depth with `node scripts/migrate.mjs --rls`.
+3. **Settings › Deployment status:** every required item should be green. *Background processing* shows the last run, queue depth and oldest queued job; use **Run now** to force a slice. If it says "never run" or "no background run in the last 5 minutes", the scheduler is not running.
+4. **Settings › AI providers → Test AI connection** sends a tiny prompt to each configured provider and shows the provider's own error (for example `API key not valid`). Use it whenever drafts or assistant answers fall back to templates.
+5. Connect your Gmail (as a test user). **Integrations** should show the initial sync progressing.
+6. Fill in `OPERATOR_NAME` and `CONTACT_EMAIL` so the Terms and Privacy pages name you, and have both reviewed before public launch.
+7. Optional: apply row-level security as defence in depth with `node scripts/migrate.mjs --rls`.
 
 ## Updating
 
@@ -80,4 +83,8 @@ Redeploy as usual. Migrations in `./drizzle` run automatically: in the Vercel bu
 | Migration fails with "already exists" | The database was created with `drizzle-kit push`. Use a fresh database, or keep using `npx drizzle-kit push`. |
 | Google "redirect_uri_mismatch" | The redirect URI in Google Cloud must be exactly `${APP_URL}/api/integrations/google/callback`. |
 | Gmail shows "revoked" | The user removed access, or the token expired (unverified apps' refresh tokens expire after 7 days in Testing mode). Reconnect, or publish the app. |
-| No new opportunities appearing | Check *Background scheduler* in Settings › Deployment status. |
+| No new opportunities appearing | Check *Background processing* in Settings › Deployment status. If the queue grows, the scheduler is not running: set the `APP_URL`/`CRON_SECRET` repo secrets (they must match Vercel), or press **Run now**. |
+| Scheduler workflow fails with HTTP 401 | The repo `CRON_SECRET` differs from the Vercel environment variable. Set both to the same value and re-run the workflow. |
+| Scheduler workflow fails with `APP_URL / CRON_SECRET secrets not set` | Add `CRON_SECRET` (and optionally `APP_URL`) under GitHub › Settings › Secrets and variables › Actions. The workflow now falls back to the production URL, so only `CRON_SECRET` is mandatory. |
+| Drafts and assistant answers look templated / "usedAI: none" | Open Settings › AI providers and press **Test AI connection**. The provider's error (invalid key, quota, model) is shown there and in Settings › Deployment status. |
+| Sync stuck at phase `initial` | The queue is not being processed. Press **Run now** in Settings › Deployment status; if it stays stuck, check the last background error there. |

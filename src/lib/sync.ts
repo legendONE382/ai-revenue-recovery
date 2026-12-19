@@ -123,7 +123,7 @@ const BACKFILL_STEP_DAYS = 30; // backfill in 30-day chunks
  * - After recent emails are synced, starts backfilling older emails
  * - Each run processes one batch and enqueues the next
  */
-export async function runInitialSyncPage(accountId: string): Promise<{ done: boolean; synced: number; phase: string }> {
+export async function runInitialSyncPage(accountId: string, opts: { enqueueAnalyses?: boolean } = {}): Promise<{ done: boolean; synced: number; phase: string }> {
   const account = await loadAccount(accountId);
   if (!account || account.status !== "active") return { done: true, synced: 0, phase: "idle" };
   const connector = getConnector(account);
@@ -168,7 +168,7 @@ export async function runInitialSyncPage(accountId: string): Promise<{ done: boo
     const fresh = await newIdsOnly(accountId, page.ids);
     const msgs = await connector.getMessages(fresh);
     const touched = await ingestMessages(account, msgs);
-    await enqueueAnalyses(account.workspaceId, touched);
+    if (opts.enqueueAnalyses !== false) await enqueueAnalyses(account.workspaceId, touched);
     
     const done = !page.nextPageToken;
     

@@ -5,6 +5,10 @@ on:
     - cron: "*/5 * * * *"
   workflow_dispatch:
 
+concurrency:
+  group: scheduler-tick
+  cancel-in-progress: false
+
 jobs:
   tick:
     runs-on: ubuntu-latest
@@ -12,13 +16,22 @@ jobs:
     steps:
       - name: Call /api/cron/tick
         env:
-          APP_URL: ${{ secrets.APP_URL }}
+          # Set the APP_URL repository secret; the fallback keeps the scheduler working for this deployment.
+          APP_URL: ${{ secrets.APP_URL || 'https://ai-revenue-recovery-weld-one.vercel.app' }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
-          if [ -z "$APP_URL" ] || [ -z "$CRON_SECRET" ]; then
-            echo "APP_URL / CRON_SECRET secrets not set."
+          if [ -z "$CRON_SECRET" ]; then
+            echo "::error::CRON_SECRET repository secret is not set. Add it under Settings > Secrets and variables > Actions."
             exit 1
           fi
-          curl -fsS --max-time 15 -X POST "${APP_URL%/}/api/cron/tick" -H "Authorization: Bearer $CRON_SECRET"
-          echo ""
+          url="${APP_URL%/}/api/cron/tick"
+          echo "POST $url"
+          code=$(curl -sS -o /tmp/tick.json -w '%{http_code}' --max-time 30 -X POST "$url" -H "Authorization: Bearer $CRON_SECRET")
+          echo "HTTP $code"
+          cat /tmp/tick.json 2>/dev/null || true
+          echo
+          if [ "$code" -ge 400 ]; then
+            echo "::error::Scheduler tick failed with HTTP $code. Check that CRON_SECRET matches the Vercel environment variable."
+            exit 1
+          fi
           echo "Tick completed successfully."

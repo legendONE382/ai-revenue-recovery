@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { aiProviderKeys, notificationPreferences } from "@/db/schema";
 import { AccountForm } from "@/components/account-form";
+import { DeploymentStatus } from "@/components/deployment-status";
 import { PushSettings } from "@/components/push-settings";
 import { SettingsForms } from "@/components/settings-forms";
 import { Card, CardHeader, PageHeader } from "@/components/ui";
@@ -37,6 +38,7 @@ export default async function SettingsPage() {
           <CardHeader title="Browser push notifications" />
           <div className="p-5"><PushSettings /></div>
         </Card>
+        <DeploymentStatus workspaceId={auth.workspace.id} />
         <Card>
           <CardHeader title="About & support" hint="Information about your account and data" />
           <div className="space-y-3 p-5 text-sm text-stone-600">
