@@ -111,7 +111,7 @@ async function handleAuthFailure(accountId: string, e: unknown): Promise<boolean
 }
 
 // Smart sync configuration
-const BATCH_SIZE = 50; // emails per batch
+const BATCH_SIZE = 25; // emails per batch — small enough to finish inside a serverless tick
 const INITIAL_DAYS = 30; // start with last 30 days
 const MAX_BACKFILL_DAYS = 365; // maximum backfill depth
 const BACKFILL_STEP_DAYS = 30; // backfill in 30-day chunks

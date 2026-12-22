@@ -11,7 +11,7 @@ describe.skipIf(!hasDb)("scheduler (database)", async () => {
   const { db } = await import("@/db");
   const schema = await import("@/db/schema");
   const { aiHealth, kickWorker, lastHeartbeat, schedulerHealth, tryAcquireLease } = await import("@/lib/jobs/scheduler");
-  const { enqueue } = await import("@/lib/jobs/queue");
+  const { enqueue, releaseJob, withTimeout, JobTimeoutError } = await import("@/lib/jobs/queue");
   let userId = "";
   let wsId = "";
 
@@ -57,8 +57,24 @@ describe.skipIf(!hasDb)("scheduler (database)", async () => {
     const key = `test:held:${Date.now()}`;
     expect(await tryAcquireLease(key, 60)).toBe(true);
     const run = await kickWorker({ budgetMs: 1_000, schedule: false, key, ttlSec: 60 });
-    expect(run).toEqual({ ran: false, processed: 0, failed: 0 });
+    expect(run).toEqual({ ran: false, processed: 0, failed: 0, deferred: 0 });
     await db.delete(schema.rateLimits).where(eq(schema.rateLimits.key, key));
+  });
+
+  it("requeues a job without counting the attempt", async () => {
+    const [job] = await db
+      .insert(schema.agentTasks)
+      .values({ type: "send_push", payload: { workspaceId: wsId }, workspaceId: wsId, status: "running", attempts: 1, lockedAt: new Date(), lockedBy: "test" })
+      .returning();
+    await releaseJob(job.id);
+    const [after] = await db.select({ status: schema.agentTasks.status, attempts: schema.agentTasks.attempts }).from(schema.agentTasks).where(eq(schema.agentTasks.id, job.id));
+    expect(after.status).toBe("queued");
+    expect(after.attempts).toBe(0);
+    await db.delete(schema.agentTasks).where(eq(schema.agentTasks.id, job.id));
+  });
+
+  it("distinguishes a job timeout from a job failure", async () => {
+    await expect(withTimeout(new Promise(() => {}), 50, "slow job")).rejects.toBeInstanceOf(JobTimeoutError);
   });
 
   it("reports AI health without leaking provider keys", async () => {

@@ -8,7 +8,7 @@ import { dailySummary, emailNotifications, fireReminders } from "@/lib/notificat
 import { emailConfigured } from "@/lib/env";
 import { sendPush } from "@/lib/push";
 import { renewWatches, runIncrementalSync, runInitialSyncPage } from "@/lib/sync";
-import { claimJobs, completeJob, enqueue, failJob, withTimeout, type Job, type JobType } from "./queue";
+import { claimJobs, completeJob, enqueue, failJob, releaseJob, withTimeout, JobTimeoutError, type Job, type JobType } from "./queue";
 
 const TIMEOUTS: Record<JobType, number> = {
   initial_sync: 120_000,
@@ -32,8 +32,17 @@ async function handle(job: Job): Promise<unknown> {
       return runIncrementalSync(p.accountId);
     case "analyse_thread":
       return analyseAndPersistThread(p.threadId, job.id);
-    case "reevaluate_workspace":
-      return reevaluateWorkspace(p.workspaceId, job.id);
+    case "reevaluate_workspace": {
+      const out = await reevaluateWorkspace(p.workspaceId, job.id, { cursor: p.cursor, budgetMs: 3_000 });
+      if (out.nextCursor) {
+        await enqueue(
+          "reevaluate_workspace",
+          { workspaceId: p.workspaceId, cursor: out.nextCursor },
+          { workspaceId: p.workspaceId, idempotencyKey: `reeval:${p.workspaceId}:${out.nextCursor}` },
+        );
+      }
+      return out;
+    }
     case "renew_watches":
       return renewWatches();
     case "fire_reminders":
@@ -79,21 +88,38 @@ export async function runWorker({ budgetMs = 50_000, workerId = `w-${crypto.rand
   const deadline = Date.now() + budgetMs;
   // Keep a slice of the budget for the response; never reserve more than the budget itself.
   const guardMs = Math.min(5_000, Math.max(500, Math.floor(budgetMs * 0.2)));
+  const stopAt = deadline - guardMs;
   let processed = 0;
   let failed = 0;
-  while (Date.now() < deadline - guardMs) {
+  let deferred = 0;
+  while (Date.now() < stopAt) {
     const jobs = await claimJobs(workerId, 1);
     if (jobs.length === 0) break;
     for (const job of jobs) {
+      const remaining = stopAt - Date.now();
+      if (remaining < 500) {
+        await releaseJob(job.id);
+        deferred++;
+        return { processed, failed, deferred };
+      }
       const started = Date.now();
       try {
-        const out = await withTimeout(handle(job), TIMEOUTS[job.type as JobType] ?? 60_000, job.type);
+        // A serverless invocation cannot outlive its platform limit, so cap every job to
+        // what is left of this budget instead of trusting the job's own (much larger) ceiling.
+        const cap = Math.min(TIMEOUTS[job.type as JobType] ?? 60_000, remaining);
+        const out = await withTimeout(handle(job), cap, job.type);
         await completeJob(job.id);
         processed++;
         if (job.type !== "analyse_thread") {
           await db.insert(agentExecutionLogs).values({ workspaceId: job.workspaceId, taskId: job.id, agent: `orchestrator:${job.type}`, status: "ok", durationMs: Date.now() - started, output: { result: JSON.parse(JSON.stringify(out ?? null)) } });
         }
       } catch (e) {
+        if (e instanceof JobTimeoutError) {
+          // Out of time, not a failure: hand the job back without burning an attempt.
+          await releaseJob(job.id);
+          deferred++;
+          return { processed, failed, deferred };
+        }
         failed++;
         const msg = e instanceof Error ? e.message : "job failed";
         await failJob(job, msg);
@@ -101,7 +127,7 @@ export async function runWorker({ budgetMs = 50_000, workerId = `w-${crypto.rand
       }
     }
   }
-  return { processed, failed };
+  return { processed, failed, deferred };
 }
 
 /** Enqueues recurring work. Idempotency keys bucket by time so repeated cron calls are harmless. */

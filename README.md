@@ -8,6 +8,7 @@ Inbox Revenue Intelligence connects to Gmail and monitors business conversations
 
 ## What it does
 
+- **Read your inbox for you:** The home page is a briefing, not a dashboard. It summarises new conversations and groups them into *needs your reply*, *money in your inbox*, *waiting on them* and *worth knowing*, with a one-line summary and next action for each.
 - **Find opportunities:** Surface unanswered leads, stalled proposals, possible overdue invoices, and client follow-ups.
 - **Explain every finding:** Review the supporting email evidence, extracted details, and priority factors.
 - **Prepare follow-ups:** Create editable drafts, with optional AI assistance or templates, and send them to Gmail as drafts.
@@ -20,9 +21,10 @@ Try the product without Google credentials by creating an account and choosing *
 
 1. Connect a Gmail account or use the sample inbox.
 2. The sync pipeline processes conversations and identifies relevant commercial signals.
-3. Deterministic rules classify and score findings; AI interpretation is optional and limited to ambiguous threads when enabled.
-4. Review the evidence and take action from the opportunity workspace.
-5. Draft a follow-up when useful, then review and send it yourself.
+3. The home page turns that into a briefing: what arrived, what needs a reply, what involves money, and what can be ignored.
+4. Deterministic rules classify and score findings; AI interpretation is optional and limited to ambiguous threads when enabled.
+5. Review the evidence and take action from the opportunity workspace.
+6. Draft a follow-up when useful, then review and send it yourself.
 
 The system does not declare invoices unpaid. It flags them as **potentially overdue**, explains any due-date assumptions, and asks the user to verify. AI does not generate financial amounts, and quality checks can remove or lower unsupported findings.
 
@@ -71,7 +73,7 @@ Push notifications are optional. Without Pub/Sub, the scheduler polls Gmail peri
 
 See **[DEPLOY.md](DEPLOY.md)** for deployment options, including Vercel with Postgres, Docker Compose, and background workers on Render, Railway, Fly.io, or a VPS.
 
-Background work can be driven by `/api/cron/tick`, the long-running worker (`node scripts/worker.mjs`), or `POST /api/jobs/run`. In addition, every open page polls `/api/status`, which runs a small, lease-guarded worker slice; sync and analysis therefore progress without a scheduler while someone is using the app. Work that must happen unattended (reminders, daily summaries, Gmail polling) still needs a scheduler — see DEPLOY.md.
+Background work can be driven by `/api/cron/tick`, the long-running worker (`node scripts/worker.mjs`), or `POST /api/jobs/run`. The tick is sized for Vercel's 10-second limit: scheduling runs at most every 3 minutes, the worker gets 5.5 seconds, and any job that does not fit is put back on the queue (`deferred`) for the next tick instead of failing the request. In addition, every open page polls `/api/status`, which runs a small, lease-guarded worker slice; sync and analysis therefore progress without a scheduler while someone is using the app. Work that must happen unattended (reminders, daily summaries, Gmail polling) still needs a scheduler — see DEPLOY.md.
 
 `Settings › Deployment status` shows required/optional configuration, the last background run, queue depth, the last background error and AI provider health, with a **Run now** button. `Settings › AI providers › Test AI connection` sends a tiny prompt to each configured provider and displays the provider's own error, so a bad key or exhausted quota is never silent.
 

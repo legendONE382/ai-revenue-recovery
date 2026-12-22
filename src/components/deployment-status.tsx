@@ -12,6 +12,7 @@ export async function DeploymentStatus({ workspaceId }: { workspaceId: string })
   const output = scheduler.lastRunOutput ?? {};
   const processed = typeof output.processed === "number" ? output.processed : null;
   const failed = typeof output.failed === "number" ? output.failed : null;
+  const deferred = typeof output.deferred === "number" ? output.deferred : 0;
   const lastError = typeof output.error === "string" ? output.error : null;
 
   return (
@@ -49,7 +50,7 @@ export async function DeploymentStatus({ workspaceId }: { workspaceId: string })
           </div>
           <p className="mt-2 text-xs text-stone-600">
             {scheduler.stale
-              ? "No background run in the last 5 minutes. Queued sync, analysis, reminders and notifications will not progress until a scheduler runs. Add an external cron, or keep this app open — activity triggers small worker slices automatically."
+              ? "No background run in the last 5 minutes. Queued sync, analysis, reminders and notifications will not progress until a scheduler runs. Add an external cron (every 1–5 minutes), or keep this app open — activity triggers small worker slices automatically."
               : "Background work is running. Sync, analysis, reminders and notifications progress automatically."}
           </p>
           <dl className="mt-3 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
@@ -59,7 +60,10 @@ export async function DeploymentStatus({ workspaceId }: { workspaceId: string })
             <div><dt className="text-stone-500">Oldest queued</dt><dd className="font-medium">{q.oldestQueuedAt ? timeAgo(q.oldestQueuedAt) : "—"}</dd></div>
           </dl>
           {(processed !== null || failed !== null) && (
-            <p className="mt-2 text-xs text-stone-500">Last run processed {processed ?? 0} job(s){failed ? `, ${failed} failed` : ""}.</p>
+            <p className="mt-2 text-xs text-stone-500">
+              Last run processed {processed ?? 0} job(s){failed ? `, ${failed} failed` : ""}
+              {deferred ? `, ${deferred} requeued (the run hit its time limit; the next tick continues)` : ""}.
+            </p>
           )}
           {lastError && <p className="mt-1 text-xs text-red-700">Last background error: {lastError}</p>}
         </section>

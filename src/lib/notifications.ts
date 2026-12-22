@@ -4,6 +4,7 @@ import { db } from "@/db";
 import { notificationPreferences, notifications, opportunities, reminders, users, workspaces } from "@/db/schema";
 import { digestEmail, sendEmail } from "./email";
 import { emailConfigured } from "./env";
+import { formatMoney } from "./intel/extract";
 
 /** Fires due reminders and wakes snoozed opportunities. Dedupe keys prevent repeat notifications. */
 export async function fireReminders(now = new Date()) {
@@ -66,6 +67,13 @@ export async function dailySummary(workspaceId: string, now = new Date()) {
     .groupBy(opportunities.category);
   const total = rows.reduce((n, r) => n + r.n, 0);
   if (total === 0) return false;
+  const [top] = await db
+    .select({ title: opportunities.title, amountCents: opportunities.amountCents, currency: opportunities.currency })
+    .from(opportunities)
+    .where(and(eq(opportunities.workspaceId, workspaceId), eq(opportunities.status, "open")))
+    .orderBy(desc(opportunities.priorityScore))
+    .limit(1);
+  const topLine = top ? ` Top: ${top.title}${top.amountCents !== null ? ` (${formatMoney(top.amountCents, top.currency)})` : ""}.` : "";
   const label: Record<string, string> = { unanswered_lead: "unanswered leads", proposal_awaiting: "proposals awaiting response", payment_followup: "payment follow-ups", client_followup: "client follow-ups" };
   const day = now.toISOString().slice(0, 10);
   await db
@@ -74,7 +82,7 @@ export async function dailySummary(workspaceId: string, now = new Date()) {
       workspaceId,
       type: "daily_summary",
       title: `Daily summary: ${total} open opportunit${total === 1 ? "y" : "ies"}`,
-      body: rows.map((r) => `${r.n} ${label[r.category] ?? r.category}`).join(" · "),
+      body: rows.map((r) => `${r.n} ${label[r.category] ?? r.category}`).join(" · ") + topLine,
       dedupeKey: `daily:${day}`,
     })
     .onConflictDoNothing();

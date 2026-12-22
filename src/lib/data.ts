@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, ilike, inArray, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   companies,
@@ -259,4 +259,160 @@ export async function listEmailIntelligence(workspaceId: string, opts: { categor
   if (opts.importance) conds.push(eq(emailIntelligence.importance, opts.importance));
   if (opts.q) conds.push(ilike(emailIntelligence.summary, `%${opts.q.replace(/[%_]/g, "")}%`));
   return db.select().from(emailIntelligence).where(and(...conds)).orderBy(desc(emailIntelligence.analysedAt)).limit(opts.limit ?? 100);
+}
+
+export type BriefingBucket = "reply" | "money" | "waiting" | "fyi";
+
+export type BriefingItem = {
+  threadId: string;
+  subject: string | null;
+  contactName: string | null;
+  contactEmail: string | null;
+  lastMessageAt: Date | null;
+  messageCount: number;
+  classification: string | null;
+  status: string | null;
+  bucket: BriefingBucket;
+  importance: "low" | "medium" | "high" | "critical";
+  summary: string | null;
+  action: string | null;
+  isNew: boolean;
+  opportunityId: string | null;
+  category: string | null;
+  amountCents: number | null;
+  currency: string | null;
+  priorityScore: number;
+};
+
+const IMPORTANCE_RANK = { low: 0, medium: 1, high: 2, critical: 3 } as const;
+const BUCKET_ORDER: Record<BriefingBucket, number> = { reply: 0, money: 1, waiting: 2, fyi: 3 };
+
+/**
+ * The inbox briefing: one row per recent conversation, with the latest summary,
+ * the action it needs, and any open opportunity attached. This is what lets the
+ * home page read the inbox for the user instead of showing a wall of counters.
+ */
+export async function listBriefing(workspaceId: string, opts: { sinceDays?: number; limit?: number } = {}): Promise<BriefingItem[]> {
+  const since = new Date(Date.now() - (opts.sinceDays ?? 7) * 86_400_000);
+  const newSince = new Date(Date.now() - 86_400_000);
+  const threads = await db
+    .select({
+      id: emailThreads.id,
+      subject: emailThreads.subject,
+      classification: emailThreads.classification,
+      status: emailThreads.conversationStatus,
+      lastMessageAt: emailThreads.lastMessageAt,
+      messageCount: emailThreads.messageCount,
+      contactName: contacts.name,
+      contactEmail: contacts.email,
+    })
+    .from(emailThreads)
+    .leftJoin(contacts, eq(contacts.id, emailThreads.primaryContactId))
+    .where(and(eq(emailThreads.workspaceId, workspaceId), gte(emailThreads.lastMessageAt, since)))
+    .orderBy(desc(emailThreads.lastMessageAt))
+    .limit(opts.limit ?? 200);
+  if (threads.length === 0) return [];
+
+  const ids = threads.map((t) => t.id);
+  const [opps, intel] = await Promise.all([
+    db
+      .select({
+        id: opportunities.id,
+        threadId: opportunities.threadId,
+        category: opportunities.category,
+        title: opportunities.title,
+        summary: opportunities.summary,
+        recommendedAction: opportunities.recommendedAction,
+        amountCents: opportunities.amountCents,
+        currency: opportunities.currency,
+        priorityScore: opportunities.priorityScore,
+      })
+      .from(opportunities)
+      .where(and(eq(opportunities.workspaceId, workspaceId), eq(opportunities.status, "open"), inArray(opportunities.threadId, ids)))
+      .orderBy(desc(opportunities.priorityScore)),
+    db
+      .select({
+        threadId: emailIntelligence.threadId,
+        summary: emailIntelligence.summary,
+        importance: emailIntelligence.importance,
+        senderClassification: emailIntelligence.senderClassification,
+        recommendedAction: emailIntelligence.recommendedAction,
+        analysedAt: emailIntelligence.analysedAt,
+      })
+      .from(emailIntelligence)
+      .where(and(eq(emailIntelligence.workspaceId, workspaceId), inArray(emailIntelligence.threadId, ids)))
+      .orderBy(desc(emailIntelligence.analysedAt))
+      .limit(1000),
+  ]);
+
+  const oppByThread = new Map<string, (typeof opps)[number]>();
+  for (const o of opps) if (o.threadId && !oppByThread.has(o.threadId)) oppByThread.set(o.threadId, o);
+  const intelByThread = new Map<string, (typeof intel)[number]>();
+  const inboundByThread = new Map<string, (typeof intel)[number]>();
+  for (const i of intel) {
+    if (!i.threadId) continue;
+    if (!intelByThread.has(i.threadId)) intelByThread.set(i.threadId, i);
+    if (i.senderClassification !== "business_owner" && !inboundByThread.has(i.threadId)) inboundByThread.set(i.threadId, i);
+  }
+
+  return threads
+    .map((t): BriefingItem => {
+      const o = oppByThread.get(t.id) ?? null;
+      const i = inboundByThread.get(t.id) ?? intelByThread.get(t.id) ?? null;
+      let bucket: BriefingBucket;
+      if (o) {
+        bucket = o.amountCents !== null || o.category === "payment_followup" || o.category === "proposal_awaiting" ? "money" : "reply";
+      } else if (t.classification === "commercial" && t.status === "awaiting_business") {
+        bucket = "reply";
+      } else if (t.status === "awaiting_contact") {
+        bucket = "waiting";
+      } else {
+        bucket = "fyi";
+      }
+      const intelRank = IMPORTANCE_RANK[(i?.importance ?? "low") as keyof typeof IMPORTANCE_RANK] ?? 0;
+      const oppRank = o ? (o.priorityScore >= 70 ? 3 : o.priorityScore >= 45 ? 2 : 1) : 0;
+      const importance = (["low", "medium", "high", "critical"] as const)[Math.max(intelRank, oppRank)];
+      const summary = o?.summary ?? i?.summary ?? null;
+      return {
+        threadId: t.id,
+        subject: t.subject,
+        contactName: t.contactName,
+        contactEmail: t.contactEmail,
+        lastMessageAt: t.lastMessageAt,
+        messageCount: t.messageCount,
+        classification: t.classification,
+        status: t.status,
+        bucket,
+        importance,
+        summary,
+        action: o?.recommendedAction ?? i?.recommendedAction ?? null,
+        isNew: !!t.lastMessageAt && t.lastMessageAt >= newSince,
+        opportunityId: o?.id ?? null,
+        category: o?.category ?? null,
+        amountCents: o?.amountCents ?? null,
+        currency: o?.currency ?? null,
+        priorityScore: o?.priorityScore ?? 0,
+      };
+    })
+    .sort(
+      (a, b) =>
+        BUCKET_ORDER[a.bucket] - BUCKET_ORDER[b.bucket] ||
+        IMPORTANCE_RANK[b.importance] - IMPORTANCE_RANK[a.importance] ||
+        b.priorityScore - a.priorityScore ||
+        (b.lastMessageAt?.getTime() ?? 0) - (a.lastMessageAt?.getTime() ?? 0),
+    );
+}
+
+/** Volume since yesterday, used for the briefing's catch-up line. */
+export async function briefingSnapshot(workspaceId: string) {
+  const since = new Date(Date.now() - 86_400_000);
+  const [messages] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(emailMessages)
+    .where(and(eq(emailMessages.workspaceId, workspaceId), gte(emailMessages.sentAt, since)));
+  const [threads] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(emailThreads)
+    .where(and(eq(emailThreads.workspaceId, workspaceId), gte(emailThreads.lastMessageAt, since)));
+  return { newMessages: messages?.n ?? 0, newThreads: threads?.n ?? 0 };
 }
