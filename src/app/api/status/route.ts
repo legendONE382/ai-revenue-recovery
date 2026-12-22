@@ -22,7 +22,7 @@ export const GET = withAuth(async (_req, auth) => {
 
   let worker: WorkerRun | null = null;
   if (pendingBefore > 0 || idle) {
-    worker = await kickWorker({ budgetMs: pendingBefore > 0 ? 5_000 : 2_000 });
+    worker = await kickWorker({ budgetMs: pendingBefore > 0 ? 3_500 : 2_000 });
   }
   const lastRun = worker?.ran ? await lastHeartbeat() : heartbeat;
 

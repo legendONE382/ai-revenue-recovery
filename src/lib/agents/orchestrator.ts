@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, eq, gte, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, gte, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   agentExecutionLogs,
@@ -368,7 +368,11 @@ export async function analyseAndPersistThread(threadId: string, taskId: string |
 }
 
 /** Time-based re-evaluation (e.g. invoices crossing their due date) — no new email needed. */
-export async function reevaluateWorkspace(workspaceId: string, taskId: string | null = null) {
+export async function reevaluateWorkspace(
+  workspaceId: string,
+  taskId: string | null = null,
+  opts: { cursor?: string; budgetMs?: number } = {},
+): Promise<{ processed: number; nextCursor: string | null }> {
   const since = new Date(Date.now() - 120 * 86_400_000);
   const threads = await db
     .select({ id: emailThreads.id })
@@ -377,11 +381,24 @@ export async function reevaluateWorkspace(workspaceId: string, taskId: string | 
       and(
         eq(emailThreads.workspaceId, workspaceId),
         gte(emailThreads.lastMessageAt, since),
+        opts.cursor ? gt(emailThreads.id, opts.cursor) : undefined,
         or(eq(emailThreads.classification, "commercial"), sql`exists (select 1 from opportunities o where o.thread_id = ${emailThreads.id} and o.status in ('open','snoozed'))`),
       ),
-    );
-  for (const t of threads) await analyseAndPersistThread(t.id, taskId);
-  return threads.length;
+    )
+    .orderBy(asc(emailThreads.id));
+  // Serverless invocations get ~10s. Analyse in a small time slice and let the worker
+  // enqueue the next slice with a cursor so a big workspace still makes progress.
+  const startedAt = Date.now();
+  const budgetMs = opts.budgetMs ?? 3_000;
+  let processed = 0;
+  let lastId: string | null = null;
+  for (const t of threads) {
+    if (processed > 0 && Date.now() - startedAt >= budgetMs) break;
+    await analyseAndPersistThread(t.id, taskId);
+    processed++;
+    lastId = t.id;
+  }
+  return { processed, nextCursor: processed < threads.length ? lastId : null };
 }
 
 /** Synchronously analyse every unanalysed thread for an account (used for the small demo mailbox). */

@@ -3,12 +3,12 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
-import { BarChart3, Bot, Inbox, LayoutDashboard, LogOut, Mail, Menu, MessagesSquare, PenLine, Plug, Settings, Target, X } from "lucide-react";
+import { BarChart3, Bot, Inbox, LogOut, Mail, Menu, MessagesSquare, PenLine, Plug, Settings, Sparkles, Target, X } from "lucide-react";
 import { api } from "@/lib/client";
 import { cx } from "./ui";
 
 const NAV = [
-  { href: "/app", label: "Overview", icon: LayoutDashboard },
+  { href: "/app", label: "Today", icon: Sparkles },
   { href: "/app/opportunities", label: "Opportunities", icon: Target },
   { href: "/app/conversations", label: "Conversations", icon: MessagesSquare },
   { href: "/app/follow-ups", label: "Follow-ups", icon: PenLine },

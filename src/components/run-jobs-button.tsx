@@ -6,7 +6,7 @@ import { Loader2, Play } from "lucide-react";
 import { api } from "@/lib/client";
 import { buttonClass } from "./ui";
 
-type Run = { ran: boolean; processed: number; failed: number; error?: string };
+type Run = { ran: boolean; processed: number; failed: number; deferred?: number; error?: string };
 
 export function RunJobsButton() {
   const router = useRouter();
@@ -22,7 +22,7 @@ export function RunJobsButton() {
           setMsg(null);
           try {
             const r = await api<Run>("/api/jobs/run", "POST", {});
-            setMsg(r.ran ? `Processed ${r.processed} job${r.processed === 1 ? "" : "s"}${r.failed ? `, ${r.failed} failed` : ""}.` : "A run is already in progress — try again in a few seconds.");
+            setMsg(r.ran ? `Processed ${r.processed} job${r.processed === 1 ? "" : "s"}${r.deferred ? `, ${r.deferred} requeued for the next run` : ""}${r.failed ? `, ${r.failed} failed` : ""}.` : "A run is already in progress — try again in a few seconds.");
             router.refresh();
           } catch (e) {
             setMsg(e instanceof Error ? e.message : "Failed");

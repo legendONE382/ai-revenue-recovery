@@ -2,6 +2,7 @@ import "server-only";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { agentExecutionLogs, agentTasks } from "@/db/schema";
+import { withTimeout } from "./queue";
 import { runWorker, scheduleRecurring } from "./worker";
 
 const LEASE_KEY = "worker:lease";
@@ -21,7 +22,7 @@ export async function tryAcquireLease(key: string, ttlSec = DEFAULT_LEASE_SEC): 
   return res.rows.length > 0;
 }
 
-export type WorkerRun = { ran: boolean; processed: number; failed: number; error?: string };
+export type WorkerRun = { ran: boolean; processed: number; failed: number; deferred: number; error?: string };
 
 export async function recordHeartbeat(status: "ok" | "error", output: Record<string, unknown>) {
   await db.insert(agentExecutionLogs).values({
@@ -50,10 +51,17 @@ export async function lastHeartbeat(): Promise<Date | null> {
  */
 export async function kickWorker(opts: { budgetMs?: number; schedule?: boolean; key?: string; ttlSec?: number } = {}): Promise<WorkerRun> {
   const key = opts.key ?? LEASE_KEY;
-  if (!(await tryAcquireLease(key, opts.ttlSec ?? DEFAULT_LEASE_SEC))) return { ran: false, processed: 0, failed: 0 };
+  if (!(await tryAcquireLease(key, opts.ttlSec ?? DEFAULT_LEASE_SEC))) return { ran: false, processed: 0, failed: 0, deferred: 0 };
   const started = Date.now();
   try {
-    if (opts.schedule !== false) await scheduleRecurring();
+    if (opts.schedule !== false) {
+      // Scheduling is best-effort; never let it eat the worker's slice.
+      try {
+        await withTimeout(scheduleRecurring(), 2_000, "scheduleRecurring");
+      } catch (e) {
+        console.warn("[worker] scheduleRecurring:", e instanceof Error ? e.message : e);
+      }
+    }
     const result = await runWorker({ budgetMs: opts.budgetMs ?? 5_000 });
     await recordHeartbeat("ok", { ...result, source: opts.schedule === false ? "kick" : "kick+schedule", durationMs: Date.now() - started });
     return { ran: true, ...result };
@@ -61,7 +69,7 @@ export async function kickWorker(opts: { budgetMs?: number; schedule?: boolean; 
     const error = e instanceof Error ? e.message : "worker failed";
     console.error("[worker] run failed:", error);
     await recordHeartbeat("error", { error, durationMs: Date.now() - started }).catch(() => undefined);
-    return { ran: true, processed: 0, failed: 0, error };
+    return { ran: true, processed: 0, failed: 0, deferred: 0, error };
   }
 }
 

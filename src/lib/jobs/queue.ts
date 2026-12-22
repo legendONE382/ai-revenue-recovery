@@ -79,9 +79,31 @@ export async function failJob(job: Pick<Job, "id" | "attempts" | "maxAttempts">,
     where id = ${job.id}`);
 }
 
+export class JobTimeoutError extends Error {
+  constructor(label: string, ms: number) {
+    super(`${label} timed out after ${ms}ms`);
+    this.name = "JobTimeoutError";
+  }
+}
+
+/**
+ * Hands a claimed job back to the queue without counting the attempt. Used when the
+ * invocation's time budget runs out: the job was not failing, it just did not fit.
+ */
+export async function releaseJob(id: string, delaySec = 5) {
+  await db.execute(sql`
+    update agent_tasks set
+      status = 'queued',
+      attempts = greatest(attempts - 1, 0),
+      locked_at = null,
+      locked_by = null,
+      run_after = now() + make_interval(secs => ${delaySec})
+    where id = ${id} and status = 'running'`);
+}
+
 export function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    const t = setTimeout(() => reject(new JobTimeoutError(label, ms)), ms);
     p.then(
       (v) => {
         clearTimeout(t);
